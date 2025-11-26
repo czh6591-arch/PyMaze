@@ -106,14 +106,17 @@ Press any key to start!
 			maze_obj.move(maze_obj.RIGHT)
 		elif left_key(move):
 			maze_obj.move(maze_obj.LEFT)
-	
+		
 		# maze updates on move
-	# kil timer or show time 
+	# kill timer or show time 
 	if quit_key(move):
 		maze_obj.kill_timer()
 		print('\nBetter Luck next time')
 	else:
-		print('Solved in %f seconds!' % maze_obj.end_timer())
+		if maze_obj.game_over:
+			print('\nYou were caught by the Maze Hunter! Game Over!')
+		else:
+			print('Solved in %f seconds!' % maze_obj.end_timer())
 	print('Thanks for Playing!');
 		
 def solve_maze(maze_obj):
@@ -186,17 +189,21 @@ Example:
 		'wall_v' : block_symbol, 
 		'wall_h' : block_symbol,
 		'wall_c' : block_symbol,
+		'enemy' : u'@',
 	}
 	color_symbols = {
 		'empty_color' : COLOR_DEFAULT,
 		'wall_color' : COLOR_BLUE,
 		'head_color' : COLOR_RED,
 		'tail_color' : COLOR_CYAN,
+		'enemy_color' : COLOR_MAGENTA,
+		'enemy_bg_color' : COLOR_BG_RED,
 		'start_bg_color' : COLOR_BG_YELLOW,
 		'end_bg_color' : COLOR_BG_YELLOW,
 		# if color, full block for player too
 		'head' : block_symbol,
 		'tail' : block_symbol,
+		'enemy' : block_symbol,
 	}
 	#default symbols (not unicode or ANSI coloring)
 	symbols = {
@@ -207,7 +214,8 @@ Example:
 		'wall_h' : '-',
 		'wall_c' : '+',
 		'head' :  '#',
-		'tail' : 'o',	
+		'tail' : 'o',
+		'enemy' : '@',
 		'empty' : ' '
 	}
 	output_to_file = False
