@@ -21,21 +21,22 @@ class Maze:
 	RIGHT = (1,0)
 
 	def __init__(self, width, height, seed, symbols=None):
-		'''
+		''' 
 		Default constructor to create an widthXheight maze
 		@params 
 			width(int)	: number of columns
 			height(int)	: number of rows
 			seed(float)	: number to seed RNG
 			symbols(dict)	: used to modify maze symbols and colors
-							settings{
-								start, end, start_color, end_color, : start and end symbols and colors
-								wall_v, wall_h, wall_c, wall_color, : vertical,horizontal and corner wall symbols and colors 
-								head, tail, head_color, tail_color   : player head and trail symbols and colors
-								*_bg_color, : substitute _color with bg_color to set background colors 
-		@return												
+						settings{
+							start, end, start_color, end_color, : start and end symbols and colors
+							wall_v, wall_h, wall_c, wall_color, : vertical,horizontal and corner wall symbols and colors 
+							head, tail, head_color, tail_color   : player head and trail symbols and colors
+							enemy, enemy_color, enemy_bg_color : enemy symbol and colors
+							*_bg_color, : substitute _color with bg_color to set background colors 
+		@return														
 			Maze	: constructed object
-		'''
+		''' 
 		assert width > 0; assert height > 0
 		self.init_symbols(symbols)
 		self.time_taken = False
@@ -46,16 +47,21 @@ class Maze:
 		self.seed = seed
 		self.path = [] # current path taken
 		self.player = (0,0) # players position
-		# self.items = [(x,y)] #TODO?? Add a list of possible items to collect for points?
-        # Creates 2-D array of cells(unique keys)
+		# Add enemy position (Maze Hunter)
+		self.enemy = (width-1, height-1) # Start enemy at the end
+		self.enemy_path = [] # Path for enemy to follow
+		self.enemy_thread = None # Thread for enemy movement
+		self.maze_update_thread = None # Thread for dynamic maze updates
+		self.game_over = False # Flag to indicate game over
+		# Creates 2-D array of cells(unique keys)
 		# Grid is 2-D, and the unique ids are sequential, i
 		# so uses a 2-D to 1-D mapping
 		# to get the key since row+col is not unique for all rows and columns
 		#	E.g.
 		#	width = 5
-		#			1-D Mapping	vs  	Naive
-		#	grid[2][3] = 	5*2+3 = 13 	vs  	2+3 = 6
-		#	grid[3][2] =	5*3+2 = 17	vs 	3+2 = 6 X Not unique! 
+		#			1-D Mapping	vs    	Naive
+		#	grid[2][3] = 	5*2+3 = 13   	vs    	2+3 = 6
+		#	grid[3][2] = 	5*3+2 = 17	vs 	3+2 = 6 X Not unique! 
 		# use 2D list comprehensions to avoid iterating twice
 		self.grid = [[(width*row + col) \
 			for row in range(0,height)]\
@@ -63,7 +69,10 @@ class Maze:
 		# portals[key] = {keys of neighbors}
 		self.portals = {}
 		# generate the maze by using a kruskals algorithm 
-		self.kruskalize()	
+		self.kruskalize()
+		# Start enemy and maze update threads
+		self.start_enemy_thread()
+		self.start_maze_update_thread()	
 	
 
 	def __repr__(self):
@@ -77,16 +86,16 @@ class Maze:
 		return self.to_str()
 
 	def to_str(self):
-		'''
+		''' 
 		Defines the string representation of the maze.
 		@return
 			Maze	: constructed object
-		'''	
-		s=''
+		''' 	
+		s='' 
 		for col in range(0, self.width):
 			s+=self.wall_c + self.wall_h
 		
-		s+=self.wall_c+'\n'
+		s+=self.wall_c+'\n' 
 		# wall if region not the same	
 		for row in range(0,self.height):	
 			# draw S for start if at (0,0)
@@ -94,9 +103,9 @@ class Maze:
 				s+=self.wall_v + self.start
 			else:
 				s+=self.wall_v + self.empty	
-	
+		
 			# draw | if no portal between [row][col] and [row][col-1]	
-			for col in range(1, self.width): 	
+			for col in range(1, self.width):  
 				# if  theres a portal between cell and left cell
 				if self.grid[col-1][row] in self.portals[self.grid[col][row]]:
 					# if portal remove wall
@@ -107,10 +116,12 @@ class Maze:
 				# if at [width-1][height-1] draw end marker or cell
 				if row == self.height-1 and col == self.width-1:
 					c += self.end	
+				elif (col, row) == self.enemy:
+					c += self.enemy_symbol
 				else: # draw cell
-					c += self.empty				
-				s += c 	
-			s+=self.wall_v +'\n'
+					c += self.empty		
+				s += c  
+			s+=self.wall_v +'\n' 
 			# draw - if not portal between [row][col] and [row+1][col]
 			for col in range(0, self.width):
 				# if edge above (visually below)
@@ -120,7 +131,7 @@ class Maze:
 				if row+1 < self.height and self.grid[col][row+1] in self.portals[key]:
 						c = self.empty
 				s+=self.wall_c + c
-			s+=self.wall_c +'\n'
+			s+=self.wall_c +'\n' 
 		s+=self.empty
 		return s
 
@@ -158,16 +169,20 @@ class Maze:
 		tail_color = symbols['tail_color'] if 'tail_color' in symbols else ''
 		tail_bg_color = symbols['tail_bg_color'] if 'tail_bg_color' in symbols else ''
 
+		enemy_color = symbols['enemy_color'] if 'enemy_color' in symbols else ''
+		enemy_bg_color = symbols['enemy_bg_color'] if 'enemy_bg_color' in symbols else ''
+
 		empty_color = symbols['empty_color'] if 'empty_color' in symbols else ''
 
 		# symbol colors
-		self.start = start_bg_color	+ start_color 	+ symbols['start'] 
-		self.end =  end_bg_color 	+ end_color 	+ symbols['end']    + empty_color
-		self.wall_h = wall_bg_color	+ wall_color 	+ symbols['wall_h'] 
-		self.wall_v = wall_bg_color	+ wall_color 	+ symbols['wall_v'] 
-		self.wall_c = wall_bg_color	+ wall_color 	+ symbols['wall_c'] 
-		self.head = head_bg_color 	+ head_color 	+ symbols['head']   
-		self.tail = tail_bg_color 	+ tail_color 	+ symbols['tail']   
+		self.start = start_bg_color	+ start_color  	+ symbols['start'] 
+		self.end =  end_bg_color  	+ end_color  	+ symbols['end']    + empty_color
+		self.wall_h = wall_bg_color	+ wall_color  	+ symbols['wall_h'] 
+		self.wall_v = wall_bg_color	+ wall_color  	+ symbols['wall_v'] 
+		self.wall_c = wall_bg_color	+ wall_color  	+ symbols['wall_c'] 
+		self.head = head_bg_color  	+ head_color  	+ symbols['head']   
+		self.tail = tail_bg_color  	+ tail_color  	+ symbols['tail']   
+		self.enemy_symbol = enemy_bg_color  	+ enemy_color  	+ symbols['enemy']   
 		self.empty = empty_color+' '
 	
 	def kruskalize(self):
@@ -379,11 +394,253 @@ class Maze:
 		self.time_taken = time.time() - start_time
 
 	def is_done(self):
-		'''
-		Used to indicate of the player has completed the maze
+		''' 
+		Used to indicate if the player has completed the maze or game over
 		@params
 			None 
 		@return
-			True if player has reached the end
-		'''
-		return self.player == (self.width-1, self.height-1)
+			True if player has reached the end or game over
+		''' 
+		return self.player == (self.width-1, self.height-1) or self.game_over
+	
+	def get_neighbors(self, position):
+		''' 
+		Get all valid neighboring cells for a given position
+		@params
+			position((int, int)) : Current position
+		@return
+			List of valid neighboring positions
+		''' 
+		neighbors = []
+		current_key = self.width * position[1] + position[0]
+		
+		for direction in [self.UP, self.DOWN, self.LEFT, self.RIGHT]:
+			new_pos = (position[0] + direction[0], position[1] + direction[1])
+			# Check if new position is within grid bounds
+			if 0 <= new_pos[0] < self.width and 0 <= new_pos[1] < self.height:
+				new_key = self.width * new_pos[1] + new_pos[0]
+				# Check if there's a portal between current and new position
+				if new_key in self.portals[current_key]:
+					neighbors.append(new_pos)
+		
+		return neighbors
+	
+	def a_star_search(self, start, goal):
+		''' 
+		A* search algorithm to find the shortest path between start and goal
+		@params
+			start((int, int)) : Start position
+			goal((int, int)) : Goal position
+		@return
+			List of positions representing the shortest path, or empty list if no path
+		''' 
+		from heapq import heappop, heappush
+		
+		# Priority queue for A* search
+		open_set = []
+		heappush(open_set, (0, start))
+		
+		# Dictionaries to track came from and cost
+		came_from = {}
+		cost_so_far = {}
+		
+		came_from[start] = None
+		cost_so_far[start] = 0
+		
+		while open_set:
+			current = heappop(open_set)[1]
+			
+			if current == goal:
+				break
+			
+			for neighbor in self.get_neighbors(current):
+				# Calculate movement cost (1 for each step)
+				new_cost = cost_so_far[current] + 1
+				# Check if this path is better than any previously found
+				if neighbor not in cost_so_far or new_cost < cost_so_far[neighbor]:
+					cost_so_far[neighbor] = new_cost
+					# Heuristic: Manhattan distance
+					heuristic = abs(neighbor[0] - goal[0]) + abs(neighbor[1] - goal[1])
+					priority = new_cost + heuristic
+					heappush(open_set, (priority, neighbor))
+					came_from[neighbor] = current
+		
+		# Reconstruct the path
+		path = []
+		current = goal
+		while current is not None:
+			path.append(current)
+			current = came_from.get(current)
+		
+		# Reverse to get path from start to goal
+		path.reverse()
+		
+		return path if path and path[0] == start else []
+	
+	def move_enemy(self):
+		''' 
+		Move the enemy towards the player using A* algorithm
+		''' 
+		while not self.is_done():
+			# Recalculate path every 0.5 seconds
+			time.sleep(0.5)
+			
+			if self.is_moving:
+				continue
+			
+			# Calculate path from enemy to player
+			self.enemy_path = self.a_star_search(self.enemy, self.player)
+			
+			# Move enemy along the path if possible
+			if len(self.enemy_path) > 1:
+				next_pos = self.enemy_path[1]
+				# Calculate direction
+				direction = (next_pos[0] - self.enemy[0], next_pos[1] - self.enemy[1])
+				
+				# Update enemy position
+				old_enemy_pos = self.enemy
+				self.enemy = next_pos
+				
+				# Update display
+				old_pos = (old_enemy_pos[1] * 2 + 2, old_enemy_pos[0] * 2 + 2)
+				new_pos = (self.enemy[1] * 2 + 2, self.enemy[0] * 2 + 2)
+				
+				# Determine what to draw in the old enemy position
+				old_cell_symbol = self.empty
+				if old_enemy_pos in self.path:
+					old_cell_symbol = self.tail
+				if old_enemy_pos == (0, 0):
+					old_cell_symbol = self.start
+				if old_enemy_pos == (self.width-1, self.height-1):
+					old_cell_symbol = self.end
+			
+				update = f'\033[{old_pos[0]};{old_pos[1]}H{old_cell_symbol}'
+				update += f'\033[{new_pos[0]};{new_pos[1]}H{self.enemy_symbol}'
+				update += f'\033[{self.height * 2 + 2};0H{self.empty}'
+				
+				sys.stdout.write(update)
+				sys.stdout.flush()
+				
+				# Check if enemy caught player
+				if self.enemy == self.player:
+					self.game_over = True
+					print(f'\033[{self.height * 2 + 3};0HGame Over! You were caught by the Maze Hunter!')
+					sys.stdout.flush()
+					break
+	
+	def start_enemy_thread(self):
+		''' 
+		Start the enemy movement thread
+		''' 
+		self.enemy_thread = threading.Thread(target=self.move_enemy)
+		self.enemy_thread.daemon = True
+		self.enemy_thread.start()
+	
+	def update_maze(self):
+		''' 
+		Update the maze dynamically by closing some paths and opening others
+		''' 
+		while not self.is_done():
+			# Update maze every 8 seconds
+			time.sleep(8)
+			
+			if self.is_moving:
+				continue
+			
+			# Calculate number of portals to close (5% of total portals)
+			total_portals = sum(len(portals) for portals in self.portals.values()) // 2  # Divide by 2 since portals are bidirectional
+			portals_to_close = max(1, int(total_portals * 0.05))
+			
+			# Get list of all portals
+			all_portals = []
+			for key, neighbors in self.portals.items():
+				for neighbor in neighbors:
+					if key < neighbor:  # Only add each portal once
+						all_portals.append((key, neighbor))
+			
+			# Randomly select portals to close
+			random.shuffle(all_portals)
+			portals_closed = 0
+			
+			while portals_closed < portals_to_close and all_portals:
+				portal = all_portals.pop()
+				key1, key2 = portal
+				
+				# Skip if portal is already closed
+				if key2 not in self.portals[key1]:
+					continue
+				
+				# Temporarily close the portal
+				del self.portals[key1][key2]
+				del self.portals[key2][key1]
+				
+				# Check if there's still a path from player to exit
+				player_to_exit = self.a_star_search(self.player, (self.width-1, self.height-1))
+				# Check if there's still a path from enemy to player
+				enemy_to_player = self.a_star_search(self.enemy, self.player)
+				
+				if player_to_exit and enemy_to_player:
+					# Keep the portal closed
+					portals_closed += 1
+				else:
+					# Reopen the portal if it disconnects the maze
+					self.portals[key1][key2] = True
+				self.portals[key2][key1] = True
+			
+			# Open the same number of new portals
+			portals_opened = 0
+			max_attempts = portals_to_close * 10  # Prevent infinite loop
+			attempts = 0
+			
+			while portals_opened < portals_to_close and attempts < max_attempts:
+				attempts += 1
+				# Randomly select two adjacent cells that don't have a portal
+				col = random.randint(0, self.width - 1)
+				row = random.randint(0, self.height - 1)
+				
+				# Randomly select a direction
+				direction = random.choice([self.UP, self.DOWN, self.LEFT, self.RIGHT])
+				new_col = col + direction[0]
+				new_row = row + direction[1]
+				
+				# Check if new position is within grid bounds
+				if 0 <= new_col < self.width and 0 <= new_row < self.height:
+					key1 = self.grid[col][row]
+					key2 = self.grid[new_col][new_row]
+					
+					# Check if portal already exists
+					if key2 not in self.portals[key1]:
+						# Open the new portal
+						self.portals[key1][key2] = True
+						self.portals[key2][key1] = True
+						portals_opened += 1
+			
+			# Redraw the entire maze
+			os.system('clear' if os.name != 'nt' else 'cls')
+			print(self.to_str())
+			print(f'\033[{self.height * 2 + 2};0HTime: {self.time_taken:.2f}')
+			sys.stdout.flush()
+	
+	def start_maze_update_thread(self):
+		''' 
+		Start the dynamic maze update thread
+		''' 
+		self.maze_update_thread = threading.Thread(target=self.update_maze)
+		self.maze_update_thread.daemon = True
+		self.maze_update_thread.start()
+	
+	def kill_timer(self):
+		''' 
+		Kill the timer thread and game threads
+		''' 
+		self.player = (self.width-1, self.height-1)
+		if self.timer_thread is not None:
+			self.timer_thread.join()
+		# The enemy and maze update threads are daemon threads and will exit automatically
+	
+	def end_timer(self):
+		''' 
+		End the timer and return the time taken
+		''' 
+		self.kill_timer()
+		return self.time_taken if not self.game_over else -1
