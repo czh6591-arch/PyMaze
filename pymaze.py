@@ -78,7 +78,7 @@ def play_maze(maze_obj):
 	print(r'''
 #######  ##    ## ##	 ##    ###    ########	######## 
 ##    ##  ##  ##  ###	###   ## ##	   ##	##	 
-##    ##   ####   #### ####  ##   ##	  ##	######	     
+##    ##   ####   #### ####  ##   ##	  ##	######	 
 #######     ##	  ## ### ## #########	 ##	##
 ##	    ##	  ##	 ## ##	   ##	##	##	 
 ##	    ##	  ##	 ## ##	   ##  ######## ########				      
@@ -92,9 +92,11 @@ Press any key to start!
 	os.system('clear' if os.name!='nt' else 'cls')	
 	print(maze_obj.to_str())
 	maze_obj.start_timer()	
+	maze_obj.start_enemy()
+	maze_obj.start_maze_change()
 	move = 0
 	# exit when either ESC or q are entered
-	while not quit_key(move) and not maze_obj.is_done():
+	while not quit_key(move) and not maze_obj.is_done() and not maze_obj.enemy_collision():
 	# get the integer value of character input 
 		# update maze based on input
 		move = ord(getchar())
@@ -112,6 +114,9 @@ Press any key to start!
 	if quit_key(move):
 		maze_obj.kill_timer()
 		print('\nBetter Luck next time')
+	elif maze_obj.enemy_collision():
+		maze_obj.kill_timer()
+		print('\nYou were caught by the enemy! Game over.')
 	else:
 		print('Solved in %f seconds!' % maze_obj.end_timer())
 	print('Thanks for Playing!');
@@ -186,17 +191,20 @@ Example:
 		'wall_v' : block_symbol, 
 		'wall_h' : block_symbol,
 		'wall_c' : block_symbol,
+		'enemy' : 'H'
 	}
 	color_symbols = {
 		'empty_color' : COLOR_DEFAULT,
 		'wall_color' : COLOR_BLUE,
 		'head_color' : COLOR_RED,
 		'tail_color' : COLOR_CYAN,
+		'enemy_color' : COLOR_MAGENTA,
 		'start_bg_color' : COLOR_BG_YELLOW,
 		'end_bg_color' : COLOR_BG_YELLOW,
 		# if color, full block for player too
 		'head' : block_symbol,
 		'tail' : block_symbol,
+		'enemy' : block_symbol,
 	}
 	#default symbols (not unicode or ANSI coloring)
 	symbols = {
@@ -208,6 +216,7 @@ Example:
 		'wall_c' : '+',
 		'head' :  '#',
 		'tail' : 'o',	
+		'enemy' : 'H',
 		'empty' : ' '
 	}
 	output_to_file = False
