@@ -28,24 +28,34 @@ class Maze:
 			height(int)	: number of rows
 			seed(float)	: number to seed RNG
 			symbols(dict)	: used to modify maze symbols and colors
-							settings{
-								start, end, start_color, end_color, : start and end symbols and colors
-								wall_v, wall_h, wall_c, wall_color, : vertical,horizontal and corner wall symbols and colors 
-								head, tail, head_color, tail_color   : player head and trail symbols and colors
-								*_bg_color, : substitute _color with bg_color to set background colors 
-		@return												
+						settings{
+							start, end, start_color, end_color, : start and end symbols and colors
+							wall_v, wall_h, wall_c, wall_color, : vertical,horizontal and corner wall symbols and colors 
+							head, tail, head_color, tail_color   : player head and trail symbols and colors
+							enemy, enemy_color, enemy_bg_color: enemy symbol and colors
+							*_bg_color, : substitute _color with bg_color to set background colors 
+		@return									
 			Maze	: constructed object
 		'''
 		assert width > 0; assert height > 0
 		self.init_symbols(symbols)
 		self.time_taken = False
 		self.timer_thread = None
+		self.enemy_thread = None
+		self.maze_change_thread = None
 		self.is_moving = True # used as a semaphore for the update time thread
 		self.width = width
 		self.height = height
 		self.seed = seed
 		self.path = [] # current path taken
 		self.player = (0,0) # players position
+		# Pick a random enemy position that's not start or end
+		while True:
+			enemy_x = random.randint(0, width-1)
+			enemy_y = random.randint(0, height-1)
+			if (enemy_x, enemy_y) != (0,0) and (enemy_x, enemy_y) != (width-1, height-1):
+				self.enemy_pos = (enemy_x, enemy_y)
+				break
 		# self.items = [(x,y)] #TODO?? Add a list of possible items to collect for points?
         # Creates 2-D array of cells(unique keys)
 		# Grid is 2-D, and the unique ids are sequential, i
@@ -53,13 +63,13 @@ class Maze:
 		# to get the key since row+col is not unique for all rows and columns
 		#	E.g.
 		#	width = 5
-		#			1-D Mapping	vs  	Naive
-		#	grid[2][3] = 	5*2+3 = 13 	vs  	2+3 = 6
+		#			1-D Mapping	vs 	Naive
+		#	grid[2][3] = 	5*2+3 = 13  	vs 	2+3 = 6
 		#	grid[3][2] =	5*3+2 = 17	vs 	3+2 = 6 X Not unique! 
 		# use 2D list comprehensions to avoid iterating twice
-		self.grid = [[(width*row + col) \
-			for row in range(0,height)]\
-				for col in range(0, width)]
+		self.grid = [[(width*row + col)
+			for row in range(0, height)]
+			for col in range(0, width)]
 		# portals[key] = {keys of neighbors}
 		self.portals = {}
 		# generate the maze by using a kruskals algorithm 
@@ -88,15 +98,18 @@ class Maze:
 		
 		s+=self.wall_c+'\n'
 		# wall if region not the same	
-		for row in range(0,self.height):	
-			# draw S for start if at (0,0)
-			if row == 0:
+		for row in range(0,self.height):		
+			# draw cell content for first column
+			col = 0
+			if row == 0 and col == 0:
 				s+=self.wall_v + self.start
+			elif (col, row) == self.enemy_pos:
+				s+=self.wall_v + self.enemy
 			else:
 				s+=self.wall_v + self.empty	
-	
+
 			# draw | if no portal between [row][col] and [row][col-1]	
-			for col in range(1, self.width): 	
+			for col in range(1, self.width):  
 				# if  theres a portal between cell and left cell
 				if self.grid[col-1][row] in self.portals[self.grid[col][row]]:
 					# if portal remove wall
@@ -104,11 +117,15 @@ class Maze:
 				else:
 					# if not portal draw vertical wall
 					c = self.wall_v
-				# if at [width-1][height-1] draw end marker or cell
-				if row == self.height-1 and col == self.width-1:
+				# determine cell content
+				if (col, row) == self.player:
+					c += self.head
+				elif (col, row) == self.enemy_pos:
+					c += self.enemy
+				elif row == self.height-1 and col == self.width-1:
 					c += self.end	
 				else: # draw cell
-					c += self.empty				
+					c += self.empty			
 				s += c 	
 			s+=self.wall_v +'\n'
 			# draw - if not portal between [row][col] and [row+1][col]
@@ -158,6 +175,9 @@ class Maze:
 		tail_color = symbols['tail_color'] if 'tail_color' in symbols else ''
 		tail_bg_color = symbols['tail_bg_color'] if 'tail_bg_color' in symbols else ''
 
+		enemy_color = symbols['enemy_color'] if 'enemy_color' in symbols else ''
+		enemy_bg_color = symbols['enemy_bg_color'] if 'enemy_bg_color' in symbols else ''
+
 		empty_color = symbols['empty_color'] if 'empty_color' in symbols else ''
 
 		# symbol colors
@@ -168,6 +188,7 @@ class Maze:
 		self.wall_c = wall_bg_color	+ wall_color 	+ symbols['wall_c'] 
 		self.head = head_bg_color 	+ head_color 	+ symbols['head']   
 		self.tail = tail_bg_color 	+ tail_color 	+ symbols['tail']   
+		self.enemy = enemy_bg_color 	+ enemy_color 	+ symbols['enemy']   
 		self.empty = empty_color+' '
 	
 	def kruskalize(self):
@@ -365,7 +386,7 @@ class Maze:
 		start_time = time.time()
 		# your code
 		# prints the current time at the bottom of the maze 
-		while not self.is_done():
+		while not self.is_done() and not self.enemy_collision():
 			# if not currently writing move, print time at bottom
 			if not self.is_moving: 
 				time_elapsed = time.time() - start_time
@@ -377,6 +398,172 @@ class Maze:
 					sys.stdout.flush()
 			
 		self.time_taken = time.time() - start_time
+	
+	def enemy_job(self):
+		'''Thread job to handle enemy movement every 0.5 seconds'''
+		while not self.is_done() and not self.enemy_collision():
+			# Calculate path to player
+			path = self.bfs_pathfind(self.enemy_pos, self.player)
+			
+			# If path exists and has at least one move
+			if len(path) > 1:
+				# Move enemy one step towards player
+				old_pos = self.enemy_pos
+				new_pos = path[1]
+				
+				# Update enemy position
+				self.enemy_pos = new_pos
+				
+				# Redraw enemy positions
+				old_cursor = '\033[%d;%dH' % (old_pos[1]*2+2, old_pos[0]*2+2)
+				new_cursor = '\033[%d;%dH' % (new_pos[1]*2+2, new_pos[0]*2+2)
+				
+				# Clear old position and draw new enemy
+				sys.stdout.write(old_cursor + self.empty + new_cursor + self.enemy)
+				sys.stdout.flush()
+			
+			# Wait 0.5 seconds before next move
+			time.sleep(0.5)
+	
+	def start_enemy(self):
+		'''Start enemy movement thread'''
+		self.enemy_thread = threading.Thread(target=self.enemy_job)
+		self.enemy_thread.start()
+	
+	def maze_change_job(self):
+		'''Thread job to change maze every 8 seconds'''
+		while not self.is_done() and not self.enemy_collision():
+			# Wait 8 seconds before changing maze
+			time.sleep(8)
+			
+			# Calculate number of portals to change (5% of total portals)
+			total_portals = sum(len(portals) for portals in self.portals.values()) // 2  # Undirected graph
+			portals_to_change = max(1, int(total_portals * 0.05))
+			
+			# Change portals (remove existing ones and add new ones)
+			changes = []  # To track changes for possible reversal
+			for _ in range(portals_to_change):
+					# Select random cell
+					col = random.randint(0, self.width-1)
+					row = random.randint(0, self.height-1)
+					cell_key = self.grid[col][row]
+				
+					# Get possible neighbors
+					neighbors = []
+					for direction in [self.LEFT, self.RIGHT, self.UP, self.DOWN]:
+						n_col, n_row = col + direction[0], row + direction[1]
+						if 0 <= n_col < self.width and 0 <= n_row < self.height:
+							neighbors.append((n_col, n_row))
+				
+					if neighbors:
+						# Select random neighbor
+						n_col, n_row = random.choice(neighbors)
+						neighbor_key = self.grid[n_col][n_row]
+						
+						# Toggle portal (remove if exists, add if not)
+						if neighbor_key in self.portals[cell_key]:
+							# Remove portal
+							del self.portals[cell_key][neighbor_key]
+							del self.portals[neighbor_key][cell_key]
+							changes.append(('add', col, row, n_col, n_row))  # Add back if needed
+							# Draw wall between cells
+							if col == n_col:
+								# Vertical wall
+								if row < n_row:
+									wall_row, wall_col = row + 1, col
+								else:
+									wall_row, wall_col = n_row + 1, col
+								cursor = '\033[%d;%dH' % (wall_row*2+1, wall_col*2+1)
+								sys.stdout.write(cursor + self.wall_h)
+							else:
+								# Horizontal wall
+								if col < n_col:
+									wall_row, wall_col = row, col + 1
+								else:
+									wall_row, wall_col = row, n_col + 1
+								cursor = '\033[%d;%dH' % (wall_row*2+2, wall_col*2+1)
+								sys.stdout.write(cursor + self.wall_v)
+						else:
+							# Add portal
+							self.portals[cell_key][neighbor_key] = True
+							self.portals[neighbor_key][cell_key] = True
+							changes.append(('remove', col, row, n_col, n_row))  # Remove if needed
+							# Remove wall between cells
+							if col == n_col:
+								# Vertical wall
+								if row < n_row:
+									wall_row, wall_col = row + 1, col
+								else:
+									wall_row, wall_col = n_row + 1, col
+								cursor = '\033[%d;%dH' % (wall_row*2+1, wall_col*2+1)
+								sys.stdout.write(cursor + self.empty)
+							else:
+								# Horizontal wall
+								if col < n_col:
+									wall_row, wall_col = row, col + 1
+								else:
+									wall_row, wall_col = row, n_col + 1
+								cursor = '\033[%d;%dH' % (wall_row*2+2, wall_col*2+1)
+								sys.stdout.write(cursor + self.empty)
+				sys.stdout.flush()
+			
+			# Ensure there's still a path to exit
+				path_to_exit = self.bfs_pathfind(self.player, (self.width-1, self.height-1))
+				if not path_to_exit:
+					# If no path, revert the changes
+					for change in changes:
+						action, col, row, n_col, n_row = change
+						cell_key = self.grid[col][row]
+						neighbor_key = self.grid[n_col][n_row]
+						
+						if action == 'add':
+							# Add portal back
+							self.portals[cell_key][neighbor_key] = True
+							self.portals[neighbor_key][cell_key] = True
+							# Remove wall between cells
+							if col == n_col:
+								# Vertical wall
+								if row < n_row:
+									wall_row, wall_col = row + 1, col
+								else:
+									wall_row, wall_col = n_row + 1, col
+								cursor = '\033[%d;%dH' % (wall_row*2+1, wall_col*2+1)
+						sys.stdout.write(cursor + self.empty)
+					else:
+						# Horizontal wall
+						if col < n_col:
+							wall_row, wall_col = row, col + 1
+						else:
+							wall_row, wall_col = row, n_col + 1
+						cursor = '\033[%d;%dH' % (wall_row*2+2, wall_col*2+1)
+						sys.stdout.write(cursor + self.empty)
+				elif action == 'remove':
+					# Remove portal
+					del self.portals[cell_key][neighbor_key]
+					del self.portals[neighbor_key][cell_key]
+					# Draw wall between cells
+					if col == n_col:
+						# Vertical wall
+						if row < n_row:
+							wall_row, wall_col = row + 1, col
+						else:
+							wall_row, wall_col = n_row + 1, col
+						cursor = '\033[%d;%dH' % (wall_row*2+1, wall_col*2+1)
+						sys.stdout.write(cursor + self.wall_h)
+					else:
+						# Horizontal wall
+						if col < n_col:
+							wall_row, wall_col = row, col + 1
+						else:
+							wall_row, wall_col = row, n_col + 1
+						cursor = '\033[%d;%dH' % (wall_row*2+2, wall_col*2+1)
+						sys.stdout.write(cursor + self.wall_v)
+			sys.stdout.flush()
+	
+	def start_maze_change(self):
+		'''Start maze change thread'''
+		self.maze_change_thread = threading.Thread(target=self.maze_change_job)
+		self.maze_change_thread.start()
 
 	def is_done(self):
 		'''
@@ -387,3 +574,52 @@ class Maze:
 			True if player has reached the end
 		'''
 		return self.player == (self.width-1, self.height-1)
+	
+	def enemy_collision(self):
+		'''
+		Check if player has collided with enemy
+		@params
+			None 
+		@return
+			True if player and enemy are at same position
+		'''
+		return self.player == self.enemy_pos
+	
+	def bfs_pathfind(self, start, end):
+		'''
+		Breadth-First Search to find shortest path between two points
+		@params
+			start(tuple): (x,y) start position
+			end(tuple): (x,y) end position
+		@return
+			list: shortest path from start to end, or empty list if no path
+		'''
+		# If start and end are same, no path needed
+		if start == end:
+			return []
+		
+		# Initialize queue and visited set
+		queue = [[start]]
+		visited = set([start])
+		
+		while queue:
+			path = queue.pop(0)
+			current = path[-1]
+			
+			# Explore all directions
+			for direction in [self.LEFT, self.RIGHT, self.UP, self.DOWN]:
+				next_pos = (current[0] + direction[0], current[1] + direction[1])
+				
+				# Check if next position is end
+				if next_pos == end:
+					return path + [next_pos]
+				
+				# Check if next position is valid and not visited
+				if (0 <= next_pos[0] < self.width and 0 <= next_pos[1] < self.height and 
+					next_pos not in visited and 
+					self.grid[next_pos[0]][next_pos[1]] in self.portals[self.grid[current[0]][current[1]]]):
+					visited.add(next_pos)
+					queue.append(path + [next_pos])
+		
+		# If no path found
+		return []
